@@ -187,16 +187,17 @@ public final class MainActivity extends ComponentActivity {
           if (getPackageManager().canRequestPackageInstalls()) {
             boolean opened = launchApkInstaller(pending);
             notifyUpdatePage("window.thorVaultNativeAppUpdateResult", requestId,
-                updateResult(opened, opened
+                putUpdateField(updateResult(opened, opened
                     ? "Android's installer has opened. Confirm the update there."
-                    : "Android's installer could not be opened. Check the app's update status and try again.")
-                    .put("operation", "install"));
+                    : "Android's installer could not be opened. Check the app's update status and try again."),
+                    "operation", "install"));
           } else {
             pendingApkInstallFile = null;
             pendingApkInstallRequestId = "";
-            notifyUpdatePage("window.thorVaultNativeAppUpdateResult", requestId, updateResult(false,
-                "Install permission was not granted. Enable Allow from this source in Android settings and try again.")
-                .put("operation", "install"));
+            notifyUpdatePage("window.thorVaultNativeAppUpdateResult", requestId,
+                putUpdateField(updateResult(false,
+                    "Install permission was not granted. Enable Allow from this source in Android settings and try again."),
+                    "operation", "install"));
           }
         }
     );
@@ -1012,7 +1013,7 @@ public final class MainActivity extends ComponentActivity {
           runOnUiThread(() -> prepareApkInstallation(apk, requestId));
         } catch (Exception error) {
           notifyUpdatePage("window.thorVaultNativeAppUpdateResult", requestId,
-              updateResult(false, error.getMessage()).put("operation", "install"));
+              putUpdateField(updateResult(false, error.getMessage()), "operation", "install"));
         }
       }, "ThorVault-AppUpdateInstall").start();
     }
@@ -1046,7 +1047,7 @@ public final class MainActivity extends ComponentActivity {
           runOnUiThread(() -> webView.postDelayed(() -> clearWebCachesAndReload(), 900));
         } catch (Exception error) {
           notifyUpdatePage("window.thorVaultNativeWebUpdateResult", requestId,
-              updateResult(false, error.getMessage()).put("operation", "install"));
+              putUpdateField(updateResult(false, error.getMessage()), "operation", "install"));
         }
       }, "ThorVault-WebUpdateInstall").start();
     }
@@ -1680,6 +1681,13 @@ public final class MainActivity extends ComponentActivity {
     catch (Exception ignored) { return new JSONObject(); }
   }
 
+  // JSONObject.put() declares JSONException on Android. Keep optional update-result
+  // metadata best-effort so callbacks and error paths do not need to throw it.
+  private JSONObject putUpdateField(JSONObject result, String key, Object value) {
+    try { result.put(key, value); } catch (Exception ignored) {}
+    return result;
+  }
+
   private void notifyUpdatePage(String callbackName, String requestId, JSONObject result) {
     try { result.put("requestId", requestId == null ? "" : requestId); } catch (Exception ignored) {}
     String raw = result.toString();
@@ -1845,23 +1853,25 @@ public final class MainActivity extends ComponentActivity {
         Intent settingsIntent = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
             Uri.parse("package:" + getPackageName()));
         installPermissionLauncher.launch(settingsIntent);
-        notifyUpdatePage("window.thorVaultNativeAppUpdateResult", requestId,
-            updateResult(true, "Enable Allow from this source for ThorVault, then return to continue installation.")
-                .put("operation", "install").put("permissionRequired", true));
+        JSONObject result = updateResult(true, "Enable Allow from this source for ThorVault, then return to continue installation.");
+        putUpdateField(result, "operation", "install");
+        putUpdateField(result, "permissionRequired", true);
+        notifyUpdatePage("window.thorVaultNativeAppUpdateResult", requestId, result);
       } catch (Exception error) {
         pendingApkInstallFile = null;
         pendingApkInstallRequestId = "";
         notifyUpdatePage("window.thorVaultNativeAppUpdateResult", requestId,
-            updateResult(false, error.getMessage()).put("operation", "install"));
+            putUpdateField(updateResult(false, error.getMessage()), "operation", "install"));
       }
       return;
     }
     boolean opened = launchApkInstaller(apk);
-    notifyUpdatePage("window.thorVaultNativeAppUpdateResult", requestId,
-        updateResult(opened, opened
-            ? "Android's installer has opened. Confirm the update there."
-            : "Android's installer could not be opened. Check the update status and try again.")
-            .put("operation", "install").put("permissionRequired", false));
+    JSONObject result = updateResult(opened, opened
+        ? "Android's installer has opened. Confirm the update there."
+        : "Android's installer could not be opened. Check the update status and try again.");
+    putUpdateField(result, "operation", "install");
+    putUpdateField(result, "permissionRequired", false);
+    notifyUpdatePage("window.thorVaultNativeAppUpdateResult", requestId, result);
   }
 
   private boolean apkMatchesInstalledSignature(File apk) throws Exception {
