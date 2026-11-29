@@ -1,4 +1,4 @@
-# v0.12.26-alpha dual-screen and controller test checklist
+# v0.12.29-alpha dual-screen and controller test checklist
 
 ## Dual-screen mode
 
@@ -8,7 +8,10 @@
 4. Select a Pokémon in the Vault. The other display should update with its name, species, level, nature, ability, held item, origin, trainer, location, and moves while the main UI stays interactive.
 5. Select **Swap primary / secondary**. ThorVault should relaunch on the other display and keep a details panel on the screen it left. If Android blocks moving the Activity between displays, the status block should explain that the swap failed and leave the existing screen usable.
 6. Select **Single screen**. The secondary page should close and Pokémon details should use the in-app dialog.
-7. If Android lists only one display, or reports that secondary launch was rejected, save a screenshot of Settings → Screen layout and note the AYN firmware/Android version. App code cannot target a display that the system does not expose or allow.
+7. Re-enable **Dual screen**, select a Pokémon so the secondary details page is visible, then press the AYN Thor Home button or switch to another app. The secondary ThorVault page must close instead of remaining stuck on the second screen.
+8. Re-open ThorVault. It should start normally; dual-screen details should reopen when a Pokémon is selected or when dual-screen mode is explicitly enabled in Settings.
+9. Test **Swap primary / secondary**. The role swap must preserve the intended details page during the handoff; the old main Activity must not close the newly launched secondary page.
+10. If Android lists only one display, or reports that secondary launch was rejected, save a screenshot of Settings → Screen layout and note the AYN firmware/Android version. App code cannot target a display that the system does not expose or allow.
 
 ## Controller navigation
 

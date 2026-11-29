@@ -455,8 +455,8 @@
 </head>
 <body>
 <header>
-  <div><p class="eyebrow">LOCAL-FIRST POKÉMON BANK · v0.12.26-alpha</p><h1>ThorVault</h1></div>
-  <div class="status"><span id="androidBuildBadge" class="pill android-build-badge hidden">Android 0.12.26</span><span id="versionCompatibility" class="pill version-pill muted-pill">App 0.12.26 · Server ?</span><span id="network" class="pill">Checking</span><span id="syncState" class="pill muted-pill">Local only</span></div>
+  <div><p class="eyebrow">LOCAL-FIRST POKÉMON BANK · v0.12.30-alpha</p><h1>ThorVault</h1></div>
+  <div class="status"><span id="androidBuildBadge" class="pill android-build-badge hidden">Android 0.12.30</span><span id="versionCompatibility" class="pill version-pill muted-pill">App 0.12.30 · Server ?</span><span id="network" class="pill">Checking</span><span id="syncState" class="pill muted-pill">Local only</span></div>
 </header>
 
 <nav>
@@ -863,6 +863,25 @@
           <p class="meta">Shows the displays that Android makes available to ThorVault.</p>
         </div>
       </section>
+      <section id="androidUpdateSettings" class="panel" style="margin:1rem 0;padding:1rem;background:var(--panel2)">
+        <p class="eyebrow">APPLICATION MAINTENANCE</p><h3>ThorVault updates</h3>
+        <p class="meta">Check for signed Android app releases and independent interface updates. Interface updates can be installed without replacing the APK; native Android and Pokémon engine changes still require an app update.</p>
+        <label class="checkbox" style="margin:.65rem 0"><input id="autoUpdateChecks" type="checkbox" checked>Check for updates automatically when ThorVault starts</label>
+        <div class="stack" style="gap:.65rem;margin-top:.75rem">
+          <div>
+            <strong>Android app</strong>
+            <p id="appUpdateVersion" class="meta">Installed version: checking…</p>
+            <div class="server-test-actions"><button id="checkAppUpdates" type="button">Check for app updates</button><button id="installAppUpdate" type="button" class="primary hidden">Download and install APK</button></div>
+            <div id="appUpdateStatus" class="shared-vault-status" role="status" aria-live="polite"><strong>No update check performed.</strong><p class="meta">APK updates are signed and installed over the existing app when the signing key matches.</p></div>
+          </div>
+          <div>
+            <strong>Interface and JavaScript</strong>
+            <p id="webUpdateVersion" class="meta">Installed interface: bundled assets</p>
+            <div class="server-test-actions"><button id="checkWebUpdates" type="button">Check for interface updates</button><button id="installWebUpdate" type="button" class="primary hidden">Download and apply interface update</button></div>
+            <div id="webUpdateStatus" class="shared-vault-status" role="status" aria-live="polite"><strong>No interface update check performed.</strong><p class="meta">Compatible HTML, CSS, JavaScript, manifest and icon changes can be delivered separately from APK releases.</p></div>
+          </div>
+        </div>
+      </section>
       <form id="settingsForm" class="stack">
         <label>Device name<input name="deviceName" required></label>
         <label>Server URL<input name="serverUrl" placeholder="http://192.168.1.24:8765"></label>
@@ -1050,7 +1069,7 @@
 
   var STATE_KEY = "thorvault-state-v011";
   var SETTINGS_KEY = "thorvault-settings-v011";
-  var CLIENT_VERSION = "0.12.26";
+  var CLIENT_VERSION = (navigator.userAgent.match(/ThorVaultAndroid\/(\d+\.\d+\.\d+)/) || [])[1] || "0.12.30";
   var CLIENT_API_VERSION = 1;
   var BROWSER_FETCH = window.fetch.bind(window);
   var SYNC_META_KEY = "thorvault-sync-meta-v1";
@@ -1385,7 +1404,14 @@
       var earlyAndroidBadge = document.getElementById("androidBuildBadge");
       if (earlyAndroidBadge) {
         earlyAndroidBadge.classList.remove("hidden");
-        earlyAndroidBadge.textContent = "Android 0.12.26";
+        var installedLabel = "Android " + CLIENT_VERSION;
+        try {
+          if (window.ThorVaultNative && typeof window.ThorVaultNative.getInstalledAppInfo === "function") {
+            var appInfo = JSON.parse(window.ThorVaultNative.getInstalledAppInfo());
+            if (appInfo.versionName) installedLabel = "Android " + appInfo.versionName;
+          }
+        } catch (_versionError) {}
+        earlyAndroidBadge.textContent = installedLabel;
       }
       try {
         var nativeConfig = JSON.parse(window.ThorVaultNative.getServerConfig() || "{}");
@@ -5518,6 +5544,149 @@ function showSyncConflict(latest){pendingSyncConflict=latest;var x=summarizeVaul
       return result;
     }
 
+    var pendingAppUpdate = null;
+    var pendingWebUpdate = null;
+    var developmentAppBuild = false;
+    var autoUpdateChecks = localStorage.getItem("thorvault-auto-update-checks") !== "false";
+    var autoUpdateNode = document.getElementById("autoUpdateChecks");
+    if (autoUpdateNode) autoUpdateNode.checked = autoUpdateChecks;
+
+    function setUpdateStatus(nodeId, title, message, kind) {
+      var node = document.getElementById(nodeId);
+      if (!node) return;
+      node.className = "shared-vault-status" + (kind ? " " + kind : "");
+      node.replaceChildren();
+      var strong = document.createElement("strong"); strong.textContent = title; node.appendChild(strong);
+      var p = document.createElement("p"); p.className = "meta"; p.textContent = message || ""; node.appendChild(p);
+    }
+
+    function parseNativeUpdateResult(raw) {
+      try { return typeof raw === "object" ? raw : JSON.parse(String(raw || "{}")); }
+      catch (_error) { return {ok:false, error:"Android returned invalid update information."}; }
+    }
+
+    window.thorVaultNativeAppUpdateResult = function (requestId, raw) {
+      var result = parseNativeUpdateResult(raw);
+      if (result.requestId && result.requestId !== requestId) return;
+      if (!result.ok) {
+        pendingAppUpdate = null;
+        $("#installAppUpdate").classList.add("hidden");
+        setUpdateStatus("appUpdateStatus", "App update check failed", result.error || result.message || "Could not check GitHub releases.", "warn");
+        return;
+      }
+      if (result.operation === "install") {
+        var title = result.permissionRequired ? "Allow APK installation" : "Installer opened";
+        setUpdateStatus("appUpdateStatus", title, result.message || "Follow Android's installation prompt.", "warn");
+        return;
+      }
+      if (result.hasRelease === false) {
+        pendingAppUpdate = null;
+        $("#installAppUpdate").classList.add("hidden");
+        $("#appUpdateVersion").textContent = "Installed: " + (result.installedVersionName || "unknown") + " · No signed release published";
+        setUpdateStatus("appUpdateStatus", "No signed release found", "The signed release channel has not published its first APK yet.", "warn");
+        return;
+      }
+      $("#appUpdateVersion").textContent = "Installed: " + (result.installedVersionName || "unknown") + " · Latest: " + (result.latestVersionName || "none found");
+      if (result.updateAvailable) {
+        pendingAppUpdate = result;
+        $("#installAppUpdate").classList.remove("hidden");
+        setUpdateStatus("appUpdateStatus", "New Android version available", result.releaseNotes || (result.latestVersionName + " is ready to download."), "good");
+      } else {
+        pendingAppUpdate = null;
+        $("#installAppUpdate").classList.add("hidden");
+        setUpdateStatus("appUpdateStatus", "ThorVault is up to date", "Installed version " + (result.installedVersionName || "unknown") + " is the latest published APK.", "good");
+      }
+    };
+
+    window.thorVaultNativeWebUpdateResult = function (requestId, raw) {
+      var result = parseNativeUpdateResult(raw);
+      if (result.requestId && result.requestId !== requestId) return;
+      if (result.operation === "install" && result.ok) {
+        setUpdateStatus("webUpdateStatus", "Interface update installed", result.message || "Reloading ThorVault…", "good");
+        return;
+      }
+      if (!result.ok) {
+        pendingWebUpdate = null;
+        $("#installWebUpdate").classList.add("hidden");
+        setUpdateStatus("webUpdateStatus", "Interface update check failed", result.error || result.message || "Could not check the web update release.", "warn");
+        return;
+      }
+      $("#webUpdateVersion").textContent = "Installed interface: " + (result.installedWebVersion || "bundled assets");
+      if (result.updateAvailable) {
+        pendingWebUpdate = result;
+        $("#installWebUpdate").classList.remove("hidden");
+        setUpdateStatus("webUpdateStatus", "New interface update available", "Commit " + String(result.webVersion || "").slice(0, 12) + " is ready. Pokémon engine/native changes are not included in web-only updates.", "good");
+      } else {
+        pendingWebUpdate = null;
+        $("#installWebUpdate").classList.add("hidden");
+        setUpdateStatus("webUpdateStatus", "Interface is up to date", "Installed interface " + (result.installedWebVersion || "bundled assets") + " matches the published update.", "good");
+      }
+    };
+
+    function checkAppUpdates(quiet) {
+      if (developmentAppBuild) {
+        if (!quiet) setUpdateStatus("appUpdateStatus", "Development build", "This test APK is installed as a separate app. Use the signed ThorVault app for in-place APK updates.", "warn");
+        return;
+      }
+      if (!isAndroidShell || !window.ThorVaultNative || typeof window.ThorVaultNative.checkForAppUpdateAsync !== "function") {
+        if (!quiet) setUpdateStatus("appUpdateStatus", "Android app updates unavailable", "Open ThorVault on the AYN Thor to check for installable APK updates.", "warn");
+        return;
+      }
+      setUpdateStatus("appUpdateStatus", "Checking for app updates…", "Contacting the ThorVault GitHub releases.");
+      window.ThorVaultNative.checkForAppUpdateAsync(uuid());
+    }
+
+    function installAppUpdate() {
+      if (!pendingAppUpdate || !window.ThorVaultNative) return;
+      setUpdateStatus("appUpdateStatus", "Preparing APK update…", "Downloading and verifying the signed APK.");
+      window.ThorVaultNative.installLatestAppUpdateAsync(uuid());
+    }
+
+    function checkWebUpdates(quiet) {
+      if (!isAndroidShell || !window.ThorVaultNative || typeof window.ThorVaultNative.checkForWebUpdateAsync !== "function") {
+        if (!quiet) setUpdateStatus("webUpdateStatus", "Interface updates unavailable", "Open ThorVault on the AYN Thor to check for interface updates.", "warn");
+        return;
+      }
+      setUpdateStatus("webUpdateStatus", "Checking for interface updates…", "Contacting the ThorVault web-update release.");
+      window.ThorVaultNative.checkForWebUpdateAsync(uuid());
+    }
+
+    function installWebUpdate() {
+      if (!pendingWebUpdate || !window.ThorVaultNative) return;
+      setUpdateStatus("webUpdateStatus", "Installing interface update…", "Downloading, verifying and applying the update bundle.");
+      window.ThorVaultNative.installLatestWebUpdateAsync(uuid());
+    }
+
+    if (autoUpdateNode) autoUpdateNode.addEventListener("change", function () {
+      autoUpdateChecks = autoUpdateNode.checked;
+      localStorage.setItem("thorvault-auto-update-checks", String(autoUpdateChecks));
+      toast(autoUpdateChecks ? "Automatic update checks enabled." : "Automatic update checks disabled.");
+    });
+    $("#checkAppUpdates").onclick = function () { checkAppUpdates(false); };
+    $("#installAppUpdate").onclick = installAppUpdate;
+    $("#checkWebUpdates").onclick = function () { checkWebUpdates(false); };
+    $("#installWebUpdate").onclick = installWebUpdate;
+    if (isAndroidShell) {
+      try {
+        var nativeVersion = JSON.parse(window.ThorVaultNative.getInstalledAppInfo());
+        developmentAppBuild = nativeVersion.developmentBuild === true;
+        $("#appUpdateVersion").textContent = "Installed: " + nativeVersion.versionName + " (" + nativeVersion.versionCode + ")";
+        $("#webUpdateVersion").textContent = "Installed interface: " + (nativeVersion.webAssetVersion || "bundled assets");
+        if (developmentAppBuild) {
+          $("#checkAppUpdates").disabled = true;
+          $("#installAppUpdate").classList.add("hidden");
+          setUpdateStatus("appUpdateStatus", "Development build", "This test APK is a separate app. Install the signed ThorVault release for normal updates.", "warn");
+        }
+      } catch (_versionError) {}
+      var lastAutoUpdateCheck = Number(localStorage.getItem("thorvault-last-auto-update-check") || 0);
+      if (autoUpdateChecks && Date.now() - lastAutoUpdateCheck > 6 * 60 * 60 * 1000) {
+        localStorage.setItem("thorvault-last-auto-update-check", String(Date.now()));
+        window.setTimeout(function () { if (!developmentAppBuild) checkAppUpdates(true); checkWebUpdates(true); }, 1800);
+      }
+    } else {
+      $("#androidUpdateSettings").classList.add("hidden");
+    }
+
     function parseDisplayStatus(raw) {
       try {
         if (raw && typeof raw === "object") return raw;
@@ -5826,7 +5995,7 @@ function showSyncConflict(latest){pendingSyncConflict=latest;var x=summarizeVaul
       scheduleServerReconnect(SERVER_RETRY_OFFLINE_MS);
     });
     if (!isAndroidShell && "serviceWorker" in navigator)
-      navigator.serviceWorker.register("service-worker.js?v=01226").catch(function (error) { console.error(error); });
+      navigator.serviceWorker.register("service-worker.js?v=01230").catch(function (error) { console.error(error); });
 
     render();
     normalizeVaultSlots();

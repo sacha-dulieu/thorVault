@@ -14,6 +14,12 @@ import android.graphics.drawable.GradientDrawable;
 import android.content.Intent;
 import android.content.UriPermission;
 import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
+import android.content.pm.Signature;
+import android.content.pm.SigningInfo;
+import android.provider.Settings;
+import androidx.core.content.FileProvider;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
@@ -40,6 +46,9 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -57,6 +66,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Locale;
 import java.util.UUID;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
+import android.webkit.MimeTypeMap;
 import java.lang.ref.WeakReference;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
@@ -70,6 +82,12 @@ public final class MainActivity extends ComponentActivity {
   private static final int MAX_SCAN_DEPTH = 24;
   private static final int MAX_SCAN_VISITS = 50000;
   private static final int MAX_SCAN_RESULTS = 1000;
+  private static final String APP_VERSION_NAME = BuildConfig.VERSION_NAME;
+  private static final String APP_UPDATE_API = "https://api.github.com/repos/sacha-dulieu/thorVault/releases?per_page=100";
+  private static final String WEB_UPDATE_RELEASE_API = "https://api.github.com/repos/sacha-dulieu/thorVault/releases/tags/web-latest";
+  private static final long MAX_UPDATE_APK_BYTES = 250L * 1024L * 1024L;
+  private static final long MAX_WEB_UPDATE_BYTES = 32L * 1024L * 1024L;
+  private static final long MAX_WEB_UPDATE_EXPANDED_BYTES = 48L * 1024L * 1024L;
   private static final String PREF_DUAL_SCREEN_ENABLED = "dual_screen_enabled";
   private static final String PREF_DISPLAY_STATUS = "dual_screen_status";
   private static final String PREF_LAST_SECONDARY_JSON = "dual_screen_last_pokemon_json";
@@ -127,8 +145,14 @@ public final class MainActivity extends ComponentActivity {
   private MainActivity swapSourceActivity;
   private boolean roleSwapLaunchHandled = false;
   private boolean roleSwapCompletionScheduled = false;
+  // The old main Activity must not close the newly-created details Activity
+  // while a screen-role swap is handing control to a new MainActivity instance.
+  private volatile boolean preserveSecondaryScreensForRoleSwap = false;
   private SharedPreferences prefs;
   private ActivityResultLauncher<Uri> folderPicker;
+  private ActivityResultLauncher<Intent> installPermissionLauncher;
+  private volatile File pendingApkInstallFile;
+  private volatile String pendingApkInstallRequestId = "";
   private final Map<String, AtomicBoolean> activeScans = new ConcurrentHashMap<>();
 
   @Override protected void onCreate(Bundle state) {
@@ -155,6 +179,27 @@ public final class MainActivity extends ComponentActivity {
           persistSelectedTree(uri);
         }
     );
+    installPermissionLauncher = registerForActivityResult(
+        new ActivityResultContracts.StartActivityForResult(), result -> {
+          File pending = pendingApkInstallFile;
+          if (pending == null) return;
+          String requestId = pendingApkInstallRequestId;
+          if (getPackageManager().canRequestPackageInstalls()) {
+            boolean opened = launchApkInstaller(pending);
+            notifyUpdatePage("window.thorVaultNativeAppUpdateResult", requestId,
+                updateResult(opened, opened
+                    ? "Android's installer has opened. Confirm the update there."
+                    : "Android's installer could not be opened. Check the app's update status and try again.")
+                    .put("operation", "install"));
+          } else {
+            pendingApkInstallFile = null;
+            pendingApkInstallRequestId = "";
+            notifyUpdatePage("window.thorVaultNativeAppUpdateResult", requestId, updateResult(false,
+                "Install permission was not granted. Enable Allow from this source in Android settings and try again.")
+                .put("operation", "install"));
+          }
+        }
+    );
     if (!prefs.contains("device_id")) {
       prefs.edit().putString("device_id", UUID.randomUUID().toString()).apply();
     }
@@ -173,17 +218,30 @@ public final class MainActivity extends ComponentActivity {
     settings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
     settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
     settings.setUserAgentString(
-        settings.getUserAgentString() + " ThorVaultAndroid/0.12.26"
+        settings.getUserAgentString() + " ThorVaultAndroid/" + APP_VERSION_NAME
     );
-    String bundledVersion = prefs.getString("web_asset_version", "");
-    if (!"0.12.26".equals(bundledVersion)) {
-      webView.clearCache(true);
-      webView.clearHistory();
-      prefs.edit().putString("web_asset_version", "0.12.26").apply();
+    int installedVersionCode = currentVersionCode();
+    int previousNativeVersion = prefs.getInt("native_app_version_code", 0);
+    if (previousNativeVersion != 0 && previousNativeVersion != installedVersionCode) {
+      // Native changes can alter the bridge contract. Clear separately delivered web
+      // overrides on an APK upgrade; the new APK's bundled UI is the safe baseline.
+      deleteRecursively(new File(getFilesDir(), "web-updates"));
+      prefs.edit().remove("web_asset_version").remove("web_asset_app_version_code").apply();
     }
+    String webAssetVersion = prefs.getString("web_asset_version", "");
+    if (webAssetVersion.isEmpty() || "0.12.28".equals(webAssetVersion)) {
+      prefs.edit().putString("web_asset_version", "bundled-" + APP_VERSION_NAME).apply();
+    }
+    prefs.edit().putInt("native_app_version_code", installedVersionCode).apply();
+    webView.clearCache(true);
+    webView.clearHistory();
 
+    WebViewAssetLoader.PathHandler bundledAssets = new WebViewAssetLoader.AssetsPathHandler(this);
     WebViewAssetLoader loader = new WebViewAssetLoader.Builder()
-        .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this))
+        .addPathHandler("/assets/", requestPath -> {
+          WebResourceResponse updated = serveWebUpdateAsset(requestPath);
+          return updated != null ? updated : bundledAssets.handle(requestPath);
+        })
         .build();
     webView.setWebChromeClient(new WebChromeClient());
     webView.setWebViewClient(new WebViewClientCompat() {
@@ -204,7 +262,7 @@ public final class MainActivity extends ComponentActivity {
       }
     });
     webView.addJavascriptInterface(new Bridge(), "ThorVaultNative");
-    webView.loadUrl("https://appassets.androidplatform.net/assets/www/index.html?v=1226");
+    webView.loadUrl(buildAppAssetUrl());
   }
 
   @Override protected void onDestroy() {
@@ -218,10 +276,26 @@ public final class MainActivity extends ComponentActivity {
       webView = null;
     }
     if (activeMainActivity != null && activeMainActivity.get() == this) {
-      if (isFinishing()) SecondaryScreenActivity.closeActive();
+      if (isFinishing() && !preserveSecondaryScreensForRoleSwap) {
+        closeSecondaryScreens();
+      }
       activeMainActivity = new WeakReference<>(swapSourceActivity != null && !swapSourceActivity.isFinishing() ? swapSourceActivity : null);
     }
     super.onDestroy();
+  }
+
+  /**
+   * A secondary-display Activity is launched in a separate task, so finishing
+   * or backgrounding the main task does not automatically remove that window.
+   * Close both supported secondary-display implementations once ThorVault is
+   * no longer visible. onStop is used instead of onPause because multi-display
+   * Android may pause one Activity while keeping it visible on its own display.
+   */
+  @Override protected void onStop() {
+    super.onStop();
+    if (!preserveSecondaryScreensForRoleSwap && !isChangingConfigurations()) {
+      closeSecondaryScreens();
+    }
   }
 
   @Override protected void onPostResume() {
@@ -460,6 +534,7 @@ public final class MainActivity extends ComponentActivity {
     if (expectedDisplayId != Display.INVALID_DISPLAY && actualDisplayId != expectedDisplayId) {
       saveDisplayStatus("Android did not move ThorVault to the requested display. The existing screen was kept active.");
       if (swapSourceActivity != null && !swapSourceActivity.isFinishing()) {
+        swapSourceActivity.preserveSecondaryScreensForRoleSwap = false;
         activeMainActivity = new WeakReference<>(swapSourceActivity);
       }
       finish();
@@ -482,6 +557,7 @@ public final class MainActivity extends ComponentActivity {
       try { data = new JSONObject(lastJson); } catch (Exception ignored) { data = new JSONObject(); }
       showFallbackPresentation(previousDisplayId, data);
     }
+    swapSourceActivity.preserveSecondaryScreensForRoleSwap = true;
     swapSourceActivity.finish();
     saveDisplayStatus("Screen roles swapped. ThorVault is on display " + actualDisplayId +
         "; Pokémon details are on display " + previousDisplayId + ".");
@@ -897,6 +973,84 @@ public final class MainActivity extends ComponentActivity {
 
     @JavascriptInterface public boolean isAndroidApp() { return true; }
 
+    @JavascriptInterface public String getInstalledAppInfo() {
+      try {
+        PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
+        return new JSONObject().put("ok", true)
+            .put("versionName", info.versionName == null ? APP_VERSION_NAME : info.versionName)
+            .put("versionCode", currentVersionCode())
+            .put("developmentBuild", getPackageName().endsWith(".debug"))
+            .put("webAssetVersion", prefs.getString("web_asset_version", "bundled-" + APP_VERSION_NAME))
+            .toString();
+      } catch (Exception error) { return failure(error); }
+    }
+
+    @JavascriptInterface public void checkForAppUpdateAsync(String requestId) {
+      new Thread(() -> {
+        JSONObject result;
+        try { result = fetchLatestAppUpdate(); }
+        catch (Exception error) { result = updateResult(false, error.getMessage()); }
+        notifyUpdatePage("window.thorVaultNativeAppUpdateResult", requestId, result);
+      }, "ThorVault-AppUpdateCheck").start();
+    }
+
+    @JavascriptInterface public void installLatestAppUpdateAsync(String requestId) {
+      new Thread(() -> {
+        try {
+          JSONObject update = fetchLatestAppUpdate();
+          if (!update.optBoolean("updateAvailable", false)) {
+            notifyUpdatePage("window.thorVaultNativeAppUpdateResult", requestId,
+                update.put("operation", "install").put("message", "ThorVault is already up to date."));
+            return;
+          }
+          String url = update.getString("apkUrl");
+          String expectedSha = update.getString("sha256");
+          File apk = downloadVerifiedUpdate(url, expectedSha, "ThorVault-update.apk", MAX_UPDATE_APK_BYTES);
+          if (!apkMatchesInstalledSignature(apk)) {
+            throw new IllegalStateException("This APK is signed with ThorVault's permanent release key, but the installed app uses a different signing key. This is the one-time migration from the old GitHub debug build. Export your Vault from Backup → JSON backup, uninstall the old app once, then install ThorVault.apk from the GitHub Release page. Future signed updates can install over the app.");
+          }
+          runOnUiThread(() -> prepareApkInstallation(apk, requestId));
+        } catch (Exception error) {
+          notifyUpdatePage("window.thorVaultNativeAppUpdateResult", requestId,
+              updateResult(false, error.getMessage()).put("operation", "install"));
+        }
+      }, "ThorVault-AppUpdateInstall").start();
+    }
+
+    @JavascriptInterface public void checkForWebUpdateAsync(String requestId) {
+      new Thread(() -> {
+        JSONObject result;
+        try { result = fetchLatestWebUpdate(); }
+        catch (Exception error) { result = updateResult(false, error.getMessage()); }
+        notifyUpdatePage("window.thorVaultNativeWebUpdateResult", requestId, result);
+      }, "ThorVault-WebUpdateCheck").start();
+    }
+
+    @JavascriptInterface public void installLatestWebUpdateAsync(String requestId) {
+      new Thread(() -> {
+        try {
+          JSONObject update = fetchLatestWebUpdate();
+          if (!update.optBoolean("updateAvailable", false)) {
+            notifyUpdatePage("window.thorVaultNativeWebUpdateResult", requestId,
+                update.put("message", "The interface is already up to date."));
+            return;
+          }
+          File zip = downloadVerifiedUpdate(update.getString("zipUrl"), update.getString("sha256"),
+              "ThorVault-web-update.zip", MAX_WEB_UPDATE_BYTES);
+          File installed = installWebUpdateBundle(zip);
+          prefs.edit().putString("web_asset_version", update.getString("webVersion"))
+              .putInt("web_asset_app_version_code", currentVersionCode()).commit();
+          JSONObject done = updateResult(true, "Interface update installed. ThorVault is reloading the updated interface.");
+          done.put("operation", "install").put("installedWebVersion", update.getString("webVersion"));
+          notifyUpdatePage("window.thorVaultNativeWebUpdateResult", requestId, done);
+          runOnUiThread(() -> webView.postDelayed(() -> clearWebCachesAndReload(), 900));
+        } catch (Exception error) {
+          notifyUpdatePage("window.thorVaultNativeWebUpdateResult", requestId,
+              updateResult(false, error.getMessage()).put("operation", "install"));
+        }
+      }, "ThorVault-WebUpdateInstall").start();
+    }
+
     @JavascriptInterface public String getDualScreenStatus() {
       return dualScreenStatusJson("");
     }
@@ -928,6 +1082,7 @@ public final class MainActivity extends ComponentActivity {
       final int targetId = other.getDisplayId();
       runOnUiThread(() -> {
         try {
+          preserveSecondaryScreensForRoleSwap = true;
           Intent intent = new Intent(MainActivity.this, MainActivity.class);
           intent.putExtra(EXTRA_ROLE_SWAP_LAUNCH, true);
           intent.putExtra(EXTRA_EXPECTED_DISPLAY_ID, targetId);
@@ -938,6 +1093,7 @@ public final class MainActivity extends ComponentActivity {
           startActivity(intent, options.toBundle());
           saveDisplayStatus("Requesting screen-role swap to display " + targetId + "…");
         } catch (Exception error) {
+          preserveSecondaryScreensForRoleSwap = false;
           saveDisplayStatus("Could not swap screen roles: " + error.getClass().getSimpleName() +
               (error.getMessage() == null ? "" : " — " + error.getMessage()));
         }
@@ -1329,7 +1485,7 @@ public final class MainActivity extends ComponentActivity {
           connection.setRequestProperty(key, headers.optString(key, ""));
         }
         connection.setRequestProperty(
-            "X-ThorVault-Client-Version", "0.12.26"
+            "X-ThorVault-Client-Version", APP_VERSION_NAME
         );
         connection.setRequestProperty("X-ThorVault-Api-Version", "1");
         connection.setRequestProperty(
@@ -1488,6 +1644,341 @@ public final class MainActivity extends ComponentActivity {
             .put("deviceName", prefs.getString("device_name", "AYN Thor")).toString();
       } catch (Exception error) { return "{}"; }
     }
+  }
+
+  private String buildAppAssetUrl() {
+    String webVersion = prefs == null ? "bundled-" + APP_VERSION_NAME : prefs.getString("web_asset_version", "bundled-" + APP_VERSION_NAME);
+    return "https://appassets.androidplatform.net/assets/www/index.html?v=" + currentVersionCode() + "&web=" + Uri.encode(webVersion);
+  }
+
+  private WebResourceResponse serveWebUpdateAsset(String requestPath) {
+    try {
+      if (requestPath == null || requestPath.contains("..") || requestPath.startsWith("/")) return null;
+      File root = new File(new File(getFilesDir(), "web-updates"), "current").getCanonicalFile();
+      File target = new File(root, requestPath).getCanonicalFile();
+      if (!target.getPath().startsWith(root.getPath() + File.separator) || !target.isFile()) return null;
+      String extension = "";
+      int dot = target.getName().lastIndexOf('.');
+      if (dot >= 0) extension = target.getName().substring(dot + 1).toLowerCase(Locale.US);
+      String mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension);
+      if ("wasm".equals(extension)) mime = "application/wasm";
+      if (mime == null) mime = "application/octet-stream";
+      return new WebResourceResponse(mime, null, new FileInputStream(target));
+    } catch (Exception ignored) { return null; }
+  }
+
+  private int currentVersionCode() {
+    try {
+      PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
+      if (Build.VERSION.SDK_INT >= 28) return (int) info.getLongVersionCode();
+      return info.versionCode;
+    } catch (Exception ignored) { return 1230; }
+  }
+
+  private JSONObject updateResult(boolean ok, String message) {
+    try { return new JSONObject().put("ok", ok).put(ok ? "message" : "error", message == null ? "Update operation failed." : message); }
+    catch (Exception ignored) { return new JSONObject(); }
+  }
+
+  private void notifyUpdatePage(String callbackName, String requestId, JSONObject result) {
+    try { result.put("requestId", requestId == null ? "" : requestId); } catch (Exception ignored) {}
+    String raw = result.toString();
+    runOnUiThread(() -> {
+      if (webView == null) return;
+      String callback = callbackName.startsWith("window.") ? callbackName : "window." + callbackName;
+      webView.evaluateJavascript("if(" + callback + "){" + callback + "(" +
+          JSONObject.quote(requestId == null ? "" : requestId) + "," + JSONObject.quote(raw) + ");}", null);
+    });
+  }
+
+  private JSONObject githubGetJson(String urlText, int maxBytes) throws Exception {
+    byte[] bytes = readHttpsUrl(urlText, maxBytes, true);
+    return new JSONObject(new String(bytes, java.nio.charset.StandardCharsets.UTF_8));
+  }
+
+  private byte[] readHttpsUrl(String urlText, int maxBytes, boolean githubApi) throws Exception {
+    URL url = new URL(urlText);
+    if (!"https".equalsIgnoreCase(url.getProtocol())) throw new IllegalArgumentException("Update downloads must use HTTPS.");
+    HttpURLConnection connection = null;
+    try {
+      connection = (HttpURLConnection) url.openConnection();
+      connection.setInstanceFollowRedirects(true);
+      connection.setConnectTimeout(20000);
+      connection.setReadTimeout(45000);
+      connection.setRequestProperty("User-Agent", "ThorVaultAndroid/" + APP_VERSION_NAME);
+      connection.setRequestProperty("Accept", githubApi ? "application/vnd.github+json" : "application/octet-stream");
+      int status = connection.getResponseCode();
+      if (status < 200 || status >= 300) throw new IllegalStateException("GitHub update server returned HTTP " + status + ".");
+      String finalHost = connection.getURL().getHost().toLowerCase(Locale.US);
+      if (!(finalHost.equals("api.github.com") || finalHost.equals("github.com") ||
+          finalHost.endsWith(".githubusercontent.com") || finalHost.endsWith(".github.com"))) {
+        throw new IllegalStateException("GitHub redirected the update download to an unexpected host.");
+      }
+      try (InputStream input = connection.getInputStream(); ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+        byte[] buffer = new byte[16384]; int count;
+        while ((count = input.read(buffer)) >= 0) {
+          if (output.size() + count > maxBytes) throw new IllegalStateException("Update download exceeded the size limit.");
+          output.write(buffer, 0, count);
+        }
+        return output.toByteArray();
+      }
+    } finally { if (connection != null) connection.disconnect(); }
+  }
+
+  private JSONObject findReleaseAsset(JSONObject release, String assetName) throws Exception {
+    JSONArray assets = release.optJSONArray("assets");
+    if (assets == null) return null;
+    for (int i = 0; i < assets.length(); i++) {
+      JSONObject asset = assets.optJSONObject(i);
+      if (asset != null && assetName.equals(asset.optString("name"))) return asset;
+    }
+    return null;
+  }
+
+  private JSONObject readAssetManifest(JSONObject asset) throws Exception {
+    if (asset == null) throw new IllegalStateException("The release is missing its update manifest.");
+    String url = asset.optString("browser_download_url", "");
+    if (!url.startsWith("https://github.com/sacha-dulieu/thorVault/releases/download/"))
+      throw new IllegalStateException("The update manifest URL is not a ThorVault GitHub release asset.");
+    return new JSONObject(new String(readHttpsUrl(url, 1024 * 1024, false), java.nio.charset.StandardCharsets.UTF_8));
+  }
+
+  private JSONObject fetchLatestAppUpdate() throws Exception {
+    int installedCode = currentVersionCode();
+    PackageInfo packageInfo = getPackageManager().getPackageInfo(getPackageName(), 0);
+    String installedName = packageInfo.versionName == null ? APP_VERSION_NAME : packageInfo.versionName;
+    JSONArray releases = new JSONArray(new String(readHttpsUrl(APP_UPDATE_API, 8 * 1024 * 1024, true), java.nio.charset.StandardCharsets.UTF_8));
+    JSONObject chosen = null; JSONObject chosenRelease = null;
+    int chosenCode = -1;
+    for (int i = 0; i < releases.length(); i++) {
+      JSONObject release = releases.optJSONObject(i);
+      if (release == null || "web-latest".equals(release.optString("tag_name"))) continue;
+      JSONObject manifestAsset = findReleaseAsset(release, "thorvault-update.json");
+      if (manifestAsset == null) continue;
+      JSONObject manifest = readAssetManifest(manifestAsset);
+      int code = manifest.optInt("versionCode", -1);
+      if (code > chosenCode) { chosenCode = code; chosen = manifest; chosenRelease = release; }
+      // GitHub returns releases newest-first. The first app release carrying our
+      // manifest is the current published candidate; do not issue one request per old release.
+      if (chosen != null) break;
+    }
+    JSONObject result = updateResult(true, "App release check completed.");
+    result.put("installedVersionName", installedName).put("installedVersionCode", installedCode);
+    if (chosen == null) {
+      result.put("updateAvailable", false).put("hasRelease", false).put("latestVersionName", "No signed release published yet.");
+      return result;
+    }
+    String apkAssetName = chosen.optString("apkAsset", "ThorVault.apk");
+    JSONObject apkAsset = findReleaseAsset(chosenRelease, apkAssetName);
+    if (apkAsset == null) throw new IllegalStateException("The latest app release manifest points to a missing APK asset.");
+    String apkUrl = apkAsset.optString("browser_download_url", "");
+    if (!apkUrl.startsWith("https://github.com/sacha-dulieu/thorVault/releases/download/"))
+      throw new IllegalStateException("APK download URL is not a ThorVault GitHub release asset.");
+    int remoteCode = chosen.optInt("versionCode", -1);
+    result.put("hasRelease", true)
+        .put("latestVersionName", chosen.optString("versionName", chosenRelease.optString("tag_name")))
+        .put("latestVersionCode", remoteCode)
+        .put("updateAvailable", remoteCode > installedCode)
+        .put("apkUrl", apkUrl)
+        .put("sha256", chosen.optString("sha256", ""))
+        .put("releaseNotes", chosenRelease.optString("body", ""));
+    if (chosen.optString("sha256", "").length() != 64) throw new IllegalStateException("Release manifest has no valid SHA-256 checksum.");
+    return result;
+  }
+
+  private JSONObject fetchLatestWebUpdate() throws Exception {
+    JSONObject release = githubGetJson(WEB_UPDATE_RELEASE_API, 2 * 1024 * 1024);
+    JSONObject manifest = readAssetManifest(findReleaseAsset(release, "thorvault-web-update.json"));
+    int targetAppCode = manifest.optInt("appVersionCode", -1);
+    if (targetAppCode != currentVersionCode()) {
+      throw new IllegalStateException("The published interface bundle targets app version code " + targetAppCode + ", but this device runs " + currentVersionCode() + ". Install the matching APK release first.");
+    }
+    String zipAssetName = manifest.optString("zipAsset", "thorvault-web-update.zip");
+    JSONObject zipAsset = findReleaseAsset(release, zipAssetName);
+    if (zipAsset == null) throw new IllegalStateException("Web update release is missing its ZIP bundle.");
+    String zipUrl = zipAsset.optString("browser_download_url", "");
+    if (!zipUrl.startsWith("https://github.com/sacha-dulieu/thorVault/releases/download/"))
+      throw new IllegalStateException("Web update URL is not a ThorVault GitHub release asset.");
+    String remoteVersion = manifest.optString("webVersion", "");
+    String localVersion = prefs.getString("web_asset_version", "bundled-" + APP_VERSION_NAME);
+    JSONObject result = updateResult(true, "Interface update check completed.");
+    result.put("installedWebVersion", localVersion).put("webVersion", remoteVersion)
+        .put("zipUrl", zipUrl).put("sha256", manifest.optString("sha256", ""))
+        .put("updateAvailable", !remoteVersion.isEmpty() && !remoteVersion.equals(localVersion));
+    if (manifest.optString("sha256", "").length() != 64) throw new IllegalStateException("Web update manifest has no valid SHA-256 checksum.");
+    return result;
+  }
+
+  private File downloadVerifiedUpdate(String url, String expectedSha, String filename, long maxBytes) throws Exception {
+    File directory = new File(getCacheDir(), "updates");
+    if (!directory.exists() && !directory.mkdirs()) throw new IllegalStateException("Could not create the update download folder.");
+    File destination = new File(directory, filename);
+    if (destination.isFile() && expectedSha.equalsIgnoreCase(shaFile(destination))) return destination;
+    if (!url.startsWith("https://github.com/sacha-dulieu/thorVault/releases/download/"))
+      throw new IllegalArgumentException("Update file is not hosted in the ThorVault GitHub Releases area.");
+    byte[] bytes = readHttpsUrl(url, (int)Math.min(maxBytes, Integer.MAX_VALUE), false);
+    String actual = sha(bytes);
+    if (!actual.equalsIgnoreCase(expectedSha)) throw new IllegalStateException("Downloaded update failed SHA-256 verification. Nothing was installed.");
+    File temporary = new File(directory, filename + ".tmp");
+    try (FileOutputStream output = new FileOutputStream(temporary)) { output.write(bytes); output.getFD().sync(); }
+    if (destination.exists() && !destination.delete()) throw new IllegalStateException("Could not replace the previous cached update file.");
+    if (!temporary.renameTo(destination)) throw new IllegalStateException("Could not finalize the verified update download.");
+    return destination;
+  }
+
+  private String shaFile(File file) throws Exception {
+    MessageDigest digest = MessageDigest.getInstance("SHA-256");
+    try (InputStream input = new FileInputStream(file)) {
+      byte[] buffer = new byte[16384]; int count;
+      while ((count = input.read(buffer)) >= 0) digest.update(buffer, 0, count);
+    }
+    byte[] hash = digest.digest(); StringBuilder text = new StringBuilder();
+    for (byte b : hash) text.append(String.format(Locale.US, "%02x", b));
+    return text.toString();
+  }
+
+  private void prepareApkInstallation(File apk, String requestId) {
+    pendingApkInstallFile = apk;
+    pendingApkInstallRequestId = requestId == null ? "" : requestId;
+    if (!getPackageManager().canRequestPackageInstalls()) {
+      try {
+        Intent settingsIntent = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+            Uri.parse("package:" + getPackageName()));
+        installPermissionLauncher.launch(settingsIntent);
+        notifyUpdatePage("window.thorVaultNativeAppUpdateResult", requestId,
+            updateResult(true, "Enable Allow from this source for ThorVault, then return to continue installation.")
+                .put("operation", "install").put("permissionRequired", true));
+      } catch (Exception error) {
+        pendingApkInstallFile = null;
+        pendingApkInstallRequestId = "";
+        notifyUpdatePage("window.thorVaultNativeAppUpdateResult", requestId,
+            updateResult(false, error.getMessage()).put("operation", "install"));
+      }
+      return;
+    }
+    boolean opened = launchApkInstaller(apk);
+    notifyUpdatePage("window.thorVaultNativeAppUpdateResult", requestId,
+        updateResult(opened, opened
+            ? "Android's installer has opened. Confirm the update there."
+            : "Android's installer could not be opened. Check the update status and try again.")
+            .put("operation", "install").put("permissionRequired", false));
+  }
+
+  private boolean apkMatchesInstalledSignature(File apk) throws Exception {
+    int flags = Build.VERSION.SDK_INT >= 28
+        ? PackageManager.GET_SIGNING_CERTIFICATES : PackageManager.GET_SIGNATURES;
+    PackageInfo installed = getPackageManager().getPackageInfo(getPackageName(), flags);
+    PackageInfo candidate = getPackageManager().getPackageArchiveInfo(apk.getAbsolutePath(), flags);
+    if (candidate == null || !getPackageName().equals(candidate.packageName))
+      throw new IllegalStateException("Downloaded APK is not a ThorVault package.");
+    long candidateCode = Build.VERSION.SDK_INT >= 28 ? candidate.getLongVersionCode() : candidate.versionCode;
+    if (candidateCode <= currentVersionCode())
+      throw new IllegalStateException("Downloaded APK is not newer than the installed ThorVault version.");
+    Set<String> installedSigners = packageSignerHashes(installed);
+    Set<String> candidateSigners = packageSignerHashes(candidate);
+    return !installedSigners.isEmpty() && installedSigners.equals(candidateSigners);
+  }
+
+  private Set<String> packageSignerHashes(PackageInfo info) throws Exception {
+    Signature[] signatures;
+    if (Build.VERSION.SDK_INT >= 28 && info.signingInfo != null) {
+      SigningInfo signing = info.signingInfo;
+      signatures = signing.hasMultipleSigners()
+          ? signing.getApkContentsSigners() : signing.getSigningCertificateHistory();
+    } else {
+      signatures = info.signatures;
+    }
+    Set<String> hashes = new java.util.TreeSet<>();
+    if (signatures == null) return hashes;
+    for (Signature signature : signatures) {
+      if (signature == null) continue;
+      hashes.add(sha(signature.toByteArray()));
+    }
+    return hashes;
+  }
+
+  private boolean launchApkInstaller(File apk) {
+    try {
+      if (apk == null || !apk.isFile()) throw new IllegalStateException("The verified APK file is no longer available. Check for updates again.");
+      Uri contentUri = FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", apk);
+      Intent install = new Intent(Intent.ACTION_INSTALL_PACKAGE);
+      install.setDataAndType(contentUri, "application/vnd.android.package-archive");
+      install.putExtra(Intent.EXTRA_RETURN_RESULT, true);
+      install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+      startActivity(install);
+      pendingApkInstallFile = null;
+      pendingApkInstallRequestId = "";
+      return true;
+    } catch (Exception error) {
+      saveDisplayStatus("APK installer could not be opened: " + (error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage()));
+      return false;
+    }
+  }
+
+  private void clearWebCachesAndReload() {
+    if (webView == null) return;
+    webView.clearCache(true);
+    // WebView service-worker Cache Storage is separate from WebView's HTTP cache.
+    // Clear it after activating the verified bundle so stale JavaScript cannot mask
+    // the newly installed interface files.
+    String clearAndReload = "(async function(){try{if(window.caches){var keys=await window.caches.keys();await Promise.all(keys.map(function(key){return window.caches.delete(key);}));}}catch(e){console.warn('Could not clear old interface caches',e);}window.location.reload();})();";
+    webView.evaluateJavascript(clearAndReload, null);
+  }
+
+  private File installWebUpdateBundle(File zipFile) throws Exception {
+    File base = new File(getFilesDir(), "web-updates");
+    File staging = new File(base, "staging");
+    File current = new File(base, "current");
+    File previous = new File(base, "previous");
+    deleteRecursively(staging);
+    if (!staging.mkdirs()) throw new IllegalStateException("Could not create the interface update staging folder.");
+    String[] allowed = {"www/index.html", "www/android-bridge.js", "www/manifest.webmanifest", "www/service-worker.js", "www/icon.svg"};
+    Set<String> allowSet = new HashSet<>(); Collections.addAll(allowSet, allowed);
+    long expanded = 0; int files = 0; boolean hasIndex = false; boolean hasBridge = false;
+    Set<String> seenFiles = new HashSet<>();
+    try (ZipInputStream input = new ZipInputStream(new FileInputStream(zipFile))) {
+      ZipEntry entry;
+      byte[] buffer = new byte[8192];
+      while ((entry = input.getNextEntry()) != null) {
+        if (entry.isDirectory()) continue;
+        String name = entry.getName();
+        if (!allowSet.contains(name)) throw new IllegalStateException("Web update contains an unexpected file: " + name);
+        if (!seenFiles.add(name)) throw new IllegalStateException("Web update contains a duplicate file: " + name);
+        File target = new File(staging, name).getCanonicalFile();
+        if (!target.getPath().startsWith(staging.getCanonicalPath() + File.separator)) throw new IllegalStateException("Unsafe path in web update archive.");
+        File parent = target.getParentFile();
+        if (!parent.exists() && !parent.mkdirs()) throw new IllegalStateException("Could not create an interface update folder.");
+        try (FileOutputStream output = new FileOutputStream(target)) {
+          int count; long fileBytes = 0;
+          while ((count = input.read(buffer)) >= 0) {
+            fileBytes += count; expanded += count;
+            if (fileBytes > 12L * 1024L * 1024L || expanded > MAX_WEB_UPDATE_EXPANDED_BYTES)
+              throw new IllegalStateException("Web update archive expands beyond the allowed size.");
+            output.write(buffer, 0, count);
+          }
+          output.getFD().sync();
+        }
+        files++; hasIndex |= name.equals("www/index.html"); hasBridge |= name.equals("www/android-bridge.js");
+      }
+    }
+    if (files != allowSet.size() || !hasIndex || !hasBridge) throw new IllegalStateException("Web update archive is incomplete.");
+    deleteRecursively(previous);
+    if (current.exists() && !current.renameTo(previous)) throw new IllegalStateException("Could not preserve the previous interface update.");
+    if (!staging.renameTo(current)) {
+      if (previous.exists()) previous.renameTo(current);
+      throw new IllegalStateException("Could not activate the verified interface update.");
+    }
+    deleteRecursively(previous);
+    return current;
+  }
+
+  private void deleteRecursively(File file) {
+    if (file == null || !file.exists()) return;
+    if (file.isDirectory()) {
+      File[] children = file.listFiles();
+      if (children != null) for (File child : children) deleteRecursively(child);
+    }
+    try { file.delete(); } catch (Exception ignored) {}
   }
 
   private String scanGamesJson(String selectedUrisJson, ScanRun suppliedRun) {
@@ -1684,7 +2175,13 @@ public final class MainActivity extends ComponentActivity {
 
     boolean candidate = false;
     if (n.equals("main")) {
-      candidate = p.contains("/title/") || p.contains("/save/") || p.contains("/saves/") ||
+      // Switch emulator save files are commonly named only "main". When the
+      // user picks the per-game folder itself, the emulator name and the
+      // literal /save/ segment may be above the selected SAF root. Do not
+      // reject a recognised Pokémon title-ID/game-name path before detectGame
+      // gets a chance to identify it.
+      candidate = detectGame(name, relativePath) != null ||
+          p.contains("/title/") || p.contains("/save/") || p.contains("/saves/") ||
           p.contains("azahar") || p.contains("citra") || p.contains("nintendo 3ds") ||
           p.contains("melonds") || p.contains("melon ds") || p.contains("00040000") ||
           p.contains("00000001") || p.contains("sdmc") || p.contains("ryujinx") ||
@@ -1775,13 +2272,17 @@ public final class MainActivity extends ComponentActivity {
       // Nintendo Switch application title IDs (base IDs; update IDs retain the prefix).
       {"010003f003a34000", "Pokémon: Let's Go, Pikachu!"},
       {"0100187003a36000", "Pokémon: Let's Go, Eevee!"},
+      {"0100abf008968800", "Pokémon Sword"}, // Sword update title ID
       {"0100abf008968000", "Pokémon Sword"},
+      {"01008db008c2c800", "Pokémon Shield"}, // Shield update title ID
       {"01008db008c2c000", "Pokémon Shield"},
       {"0100000011d90000", "Pokémon Brilliant Diamond"},
       {"010018e011d92000", "Pokémon Shining Pearl"},
+      {"01001f5010dfa800", "Pokémon Legends: Arceus"}, // Legends: Arceus update title ID
       {"01001f5010dfa000", "Pokémon Legends: Arceus"},
       {"0100a3d008c5c000", "Pokémon Scarlet"},
       {"01008f6008c5e000", "Pokémon Violet"},
+      {"0100f43008c44800", "Pokémon Legends: Z-A"}, // Legends: Z-A update title ID
       {"0100f43008c44000", "Pokémon Legends: Z-A"}
     };
     for (String[] entry : titleIds) {
@@ -1820,13 +2321,33 @@ public final class MainActivity extends ComponentActivity {
     for (String[] entry : phrases) {
       if (normalized.contains(entry[0])) return entry[1];
     }
+
+    // Some Android emulator exports use a short per-game folder name. Match
+    // only a whole path component (not arbitrary words in a long path) to
+    // avoid classifying unrelated saves such as Sword Art Online.
+    String[] segments = p.split("/");
+    for (String segment : segments) {
+      String folder = segment.replaceAll("[^a-z0-9]+", " ").trim().replaceAll("\\s+", " ");
+      if (folder.equals("sword")) return "Pokémon Sword";
+      if (folder.equals("shield")) return "Pokémon Shield";
+      if (folder.equals("arceus") || folder.equals("legends arceus")) return "Pokémon Legends: Arceus";
+      if (folder.equals("legends za") || folder.equals("legends z a")) return "Pokémon Legends: Z-A";
+    }
     return null;
+  }
+
+  private static boolean isSwitchPokemonGame(String game) {
+    if (game == null) return false;
+    return game.contains("Let's Go") || game.contains("Sword") || game.contains("Shield") ||
+        game.contains("Brilliant Diamond") || game.contains("Shining Pearl") ||
+        game.contains("Legends") || game.contains("Scarlet") || game.contains("Violet");
   }
 
   private static String saveConfidence(String name, String path) {
     String n = name == null ? "" : name.toLowerCase(Locale.ROOT);
     String p = path == null ? "" : path.toLowerCase(Locale.ROOT);
     if (n.endsWith(".sav") || n.endsWith(".dsv") || n.endsWith(".srm")) return "high";
+    if (n.equals("main") && isSwitchPokemonGame(detectGame(name, path))) return "high";
     if (n.equals("main") && (p.contains("/title/00040000/") || p.contains("nintendo 3ds") || p.contains("azahar") || p.contains("citra") || p.contains("00040000") ||
         p.contains("ryujinx") || p.contains("eden") || p.contains("yuzu") || p.contains("citron") ||
         p.contains("010003f003a34000") || p.contains("0100187003a36000") || p.contains("0100abf008968000") ||
@@ -1839,6 +2360,7 @@ public final class MainActivity extends ComponentActivity {
   private static String classify(String name, String path) {
     String n = name.toLowerCase(Locale.ROOT);
     String p = path.toLowerCase(Locale.ROOT);
+    if (n.equals("main") && isSwitchPokemonGame(detectGame(name, path))) return "Nintendo Switch active main";
     if (n.equals("main") && (p.contains("azahar") || p.contains("citra") || p.contains("nintendo 3ds") || p.contains("/title/00040000/") || p.contains("00040000"))) return "Nintendo 3DS active main";
     if (n.equals("main") && (p.contains("ryujinx") || p.contains("eden") || p.contains("yuzu") || p.contains("citron") ||
         p.contains("010003f003a34000") || p.contains("0100187003a36000") || p.contains("0100abf008968000") ||
@@ -1854,6 +2376,7 @@ public final class MainActivity extends ComponentActivity {
 
   private static String saveLabel(String name, String path) {
     String lowerPath = path.toLowerCase(Locale.ROOT);
+    if (name.equalsIgnoreCase("main") && isSwitchPokemonGame(detectGame(name, path))) return "Nintendo Switch main";
     if (name.equalsIgnoreCase("main") && (lowerPath.contains("/title/00040000/") || lowerPath.contains("00040000"))) return "Nintendo 3DS main";
     if (name.equalsIgnoreCase("main") && (lowerPath.contains("ryujinx") || lowerPath.contains("eden") || lowerPath.contains("yuzu") || lowerPath.contains("citron") ||
         lowerPath.contains("010003f003a34000") || lowerPath.contains("0100187003a36000") || lowerPath.contains("0100abf008968000") ||

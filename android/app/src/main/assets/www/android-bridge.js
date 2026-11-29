@@ -143,7 +143,13 @@
     var badge = document.querySelector("#androidBuildBadge");
     if (badge) {
       badge.classList.remove("hidden");
-      badge.textContent = "Android 0.12.26";
+      badge.textContent = "Android ThorVault";
+      try {
+        if (typeof window.ThorVaultNative.getInstalledAppInfo === "function") {
+          var packageInfo = JSON.parse(window.ThorVaultNative.getInstalledAppInfo());
+          if (packageInfo.versionName) badge.textContent = "Android " + packageInfo.versionName;
+        }
+      } catch (_versionError) {}
     }
 
   var tabDesign = {
@@ -470,7 +476,7 @@
     localStorage.setItem("thorvault-android-scan-known-uris", JSON.stringify(scanLocationUris));
 
     if (!locations.length) {
-      list.innerHTML = "<p class='empty'>No scan locations yet. Add the ROMs folder and any emulator save folders.</p>";
+      list.innerHTML = "<p class='empty'>No scan locations yet. Add your emulator save-data folder or a folder containing exported Pokémon saves. This scanner searches save files, not installed ROM/game files.</p>";
       updateLocationSelectionSummary();
       return;
     }
@@ -606,11 +612,12 @@
       ["001b50", "Pokémon Ultra Sun"], ["001b51", "Pokémon Ultra Moon"],
       ["010003f003a34000", "Pokémon: Let's Go, Pikachu!"],
       ["0100187003a36000", "Pokémon: Let's Go, Eevee!"],
-      ["0100abf008968000", "Pokémon Sword"], ["01008db008c2c000", "Pokémon Shield"],
+      ["0100abf008968800", "Pokémon Sword"], ["0100abf008968000", "Pokémon Sword"],
+      ["01008db008c2c800", "Pokémon Shield"], ["01008db008c2c000", "Pokémon Shield"],
       ["0100000011d90000", "Pokémon Brilliant Diamond"], ["010018e011d92000", "Pokémon Shining Pearl"],
-      ["01001f5010dfa000", "Pokémon Legends: Arceus"],
+      ["01001f5010dfa800", "Pokémon Legends: Arceus"], ["01001f5010dfa000", "Pokémon Legends: Arceus"],
       ["0100a3d008c5c000", "Pokémon Scarlet"], ["01008f6008c5e000", "Pokémon Violet"],
-      ["0100f43008c44000", "Pokémon Legends: Z-A"]
+      ["0100f43008c44800", "Pokémon Legends: Z-A"], ["0100f43008c44000", "Pokémon Legends: Z-A"]
     ];
     for (var i = 0; i < ids.length; i++) {
       if (text.indexOf(ids[i][0]) >= 0) return ids[i][1];
@@ -724,7 +731,7 @@ function showGames(result) {
       }
     }
     if (!games.length) {
-      list.innerHTML = "<p class='empty'>No recognised Pokémon saves found yet. Check that the selected folder contains Pokémon save files, or add the emulator's separate save folder. Other games are intentionally hidden.</p>";
+      list.innerHTML = "<p class='empty'>No recognised Pokémon saves found yet. This scanner searches save files, not ROM/game files. For Switch emulators, select a readable save-data folder whose path retains the game title ID or Pokémon game name. If the emulator stores saves inside Android/data, export the save to a normal folder such as Documents or Downloads first; Android restricts access to other apps' Android/data and Android/obb folders. Other games are intentionally hidden.</p>";
       renderActiveGame();
       return;
     }
