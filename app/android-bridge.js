@@ -140,6 +140,13 @@
     androidInitialized = true;
     window.isAndroidShell = true;
     document.body.classList.add("android-shell", "thorvault-native");
+    var nativeImportButton = document.querySelector("#androidImportVaultJson");
+    var browserImportLabel = document.querySelector("#browserImportJsonLabel");
+    if (nativeImportButton && typeof window.ThorVaultNative.importVaultJsonAsync === "function")
+      nativeImportButton.classList.remove("hidden");
+    if (browserImportLabel && typeof window.ThorVaultNative.importVaultJsonAsync === "function")
+      browserImportLabel.classList.add("hidden");
+
     var badge = document.querySelector("#androidBuildBadge");
     if (badge) {
       badge.classList.remove("hidden");

@@ -50,14 +50,14 @@ After that migration, every signed APK release made with this same key can insta
 
 ## First signed release for this migration
 
-The source in this update milestone is `versionCode = 1230` and `versionName = "0.12.30-alpha"`. The first permanent signed APK must be built from this version (or a later one), so its version code is higher than the previous installed baseline. After you add all four GitHub Actions secrets, publish the tag `v0.12.30-alpha` targeting the commit that contains this source. The `Publish signed ThorVault APK` workflow then creates the first permanently signed APK. Do not install the development/debug artifact as your main app; it uses a separate `.debug` package ID.
+The source in this update milestone is `versionCode = 1231` and `versionName = "0.12.31-alpha"`. The first permanent signed APK must be built from this version (or a later one), so its version code is higher than the previous installed baseline. After you add all four GitHub Actions secrets, publish the tag `v0.12.31-alpha` targeting the commit that contains this source. The `Publish signed ThorVault APK` workflow then creates the first permanently signed APK. Do not install the development/debug artifact as your main app; it uses a separate `.debug` package ID.
 
 ## Publishing an APK release
 
 1. Update `versionCode` (always increase it) and `versionName` in `android/app/build.gradle.kts`.
 2. Commit and push the changes to `main`.
 3. In GitHub, open **Releases → Draft a new release**.
-4. Create a new tag matching the app version, for example `v0.12.30-alpha`, targeting `main`.
+4. Create a new tag matching the app version, for example `v0.12.31-alpha`, targeting `main`.
 5. Publish the release. The `Publish signed ThorVault APK` workflow runs on the new `v*` tag, builds the engine and signed APK, and attaches `ThorVault.apk` and `thorvault-update.json` to that release.
 6. After the workflow completes, the app can discover the new release through **Settings → ThorVault updates → Check for app updates**.
 

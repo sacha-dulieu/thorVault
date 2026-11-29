@@ -15,8 +15,8 @@ android {
         applicationId = "uk.snetwork.thorvault"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1230
-        versionName = "0.12.30-alpha"
+        versionCode = 1231
+        versionName = "0.12.31-alpha"
     }
     signingConfigs {
         if (hasReleaseSigning) {

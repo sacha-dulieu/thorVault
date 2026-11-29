@@ -1,4 +1,4 @@
-const CACHE = "thorvault-v01230";
+const CACHE = "thorvault-v01231";
 const SPRITE_CACHE = "thorvault-sprites-v1";
 const FILES = ["/", "/manifest.webmanifest", "/icon.svg"];
 

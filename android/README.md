@@ -1,4 +1,4 @@
-# ThorVault Android v0.12.30-alpha
+# ThorVault Android v0.12.31-alpha
 
 Android builds bundle the local WebAssembly Pokémon engine. Main-series save formats span Generations 1–9, including PK8 (Sword/Shield), PA8 (Legends: Arceus), and PA9 (Legends: Z-A).
 

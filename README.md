@@ -1,4 +1,6 @@
-# ThorVault v0.12.30-alpha
+# ThorVault v0.12.31-alpha
+
+See [CHANGELOG-v0.12.31-alpha.md](CHANGELOG-v0.12.31-alpha.md) for the latest Android, controller, and Docker/server fixes.
 
 ## Secondary-screen lifecycle cleanup
 
@@ -41,8 +43,8 @@ It also adds the remaining main-series save families:
 - Server-side mode continues to use the same .NET engine when installed.
 - PKHeX.Core updated to 26.10.18 for support of current Gen 9/Z-A save structures.
 - The repository pins .NET SDK 10.0.302 through `global.json` for reproducible WebAssembly publishing.
-- Android app versionCode: 1230; versionName: 0.12.30-alpha.
-- The development APK uses package ID `uk.snetwork.thorvault.debug`; the normal release app remains `uk.snetwork.thorvault`. The development artifact is `ThorVault-v0.12.30-alpha-DEBUG-APK` and is not the everyday update channel.
+- Android app versionCode: 1231; versionName: 0.12.31-alpha.
+- The development APK uses package ID `uk.snetwork.thorvault.debug`; the normal release app remains `uk.snetwork.thorvault`. The development artifact is `ThorVault-v0.12.31-alpha-DEBUG-APK` and is not the everyday update channel.
 
 **Testing note:** Static checks can verify project consistency, but a full .NET/Android build and tests with representative real save backups are still required. Do not test write-back on your only copy of a save.
 

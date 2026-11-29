@@ -50,6 +50,8 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.OutputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.security.MessageDigest;
@@ -150,7 +152,12 @@ public final class MainActivity extends ComponentActivity {
   private volatile boolean preserveSecondaryScreensForRoleSwap = false;
   private SharedPreferences prefs;
   private ActivityResultLauncher<Uri> folderPicker;
+  private ActivityResultLauncher<String[]> vaultJsonImportPicker;
+  private ActivityResultLauncher<String> vaultJsonExportPicker;
   private ActivityResultLauncher<Intent> installPermissionLauncher;
+  private volatile String pendingVaultJsonImportRequestId = "";
+  private volatile String pendingVaultJsonExportRequestId = "";
+  private volatile String pendingVaultJsonExportContent = "";
   private volatile File pendingApkInstallFile;
   private volatile String pendingApkInstallRequestId = "";
   private final Map<String, AtomicBoolean> activeScans = new ConcurrentHashMap<>();
@@ -162,6 +169,55 @@ public final class MainActivity extends ComponentActivity {
     if (isRoleSwapLaunch && previousMain != this) swapSourceActivity = previousMain;
     activeMainActivity = new WeakReference<>(this);
     prefs = getSharedPreferences(VaultSyncWorker.PREFS, Context.MODE_PRIVATE);
+    vaultJsonImportPicker = registerForActivityResult(
+        new ActivityResultContracts.OpenDocument(),
+        uri -> {
+          String requestId = pendingVaultJsonImportRequestId;
+          pendingVaultJsonImportRequestId = "";
+          if (uri == null) {
+            JSONObject result = updateResult(false, "JSON import was cancelled.");
+            putUpdateField(result, "cancelled", true);
+            notifyUpdatePage("window.thorVaultNativeVaultImportResult", requestId, result);
+            return;
+          }
+          try (InputStream input = getContentResolver().openInputStream(uri)) {
+            if (input == null) throw new IOException("Android could not open the selected JSON file.");
+            byte[] bytes = readLimited(input, 16L * 1024L * 1024L);
+            String json = new String(bytes, StandardCharsets.UTF_8);
+            JSONObject result = updateResult(true, "JSON backup loaded.");
+            putUpdateField(result, "json", json);
+            notifyUpdatePage("window.thorVaultNativeVaultImportResult", requestId, result);
+          } catch (Exception error) {
+            notifyUpdatePage("window.thorVaultNativeVaultImportResult", requestId,
+                updateResult(false, error.getMessage() == null ? "Could not read the selected JSON backup." : error.getMessage()));
+          }
+        }
+    );
+    vaultJsonExportPicker = registerForActivityResult(
+        new ActivityResultContracts.CreateDocument("application/json"),
+        uri -> {
+          String requestId = pendingVaultJsonExportRequestId;
+          String content = pendingVaultJsonExportContent;
+          pendingVaultJsonExportRequestId = "";
+          pendingVaultJsonExportContent = "";
+          if (uri == null) {
+            JSONObject result = updateResult(false, "JSON export was cancelled.");
+            putUpdateField(result, "cancelled", true);
+            notifyUpdatePage("window.thorVaultNativeVaultExportResult", requestId, result);
+            return;
+          }
+          try (OutputStream output = getContentResolver().openOutputStream(uri, "wt")) {
+            if (output == null) throw new IOException("Android could not create the selected JSON file.");
+            output.write(content.getBytes(StandardCharsets.UTF_8));
+            output.flush();
+            notifyUpdatePage("window.thorVaultNativeVaultExportResult", requestId,
+                updateResult(true, "ThorVault JSON backup saved."));
+          } catch (Exception error) {
+            notifyUpdatePage("window.thorVaultNativeVaultExportResult", requestId,
+                updateResult(false, error.getMessage() == null ? "Could not save the JSON backup." : error.getMessage()));
+          }
+        }
+    );
     if (!prefs.contains(PREF_DUAL_SCREEN_ENABLED)) {
       prefs.edit().putBoolean(PREF_DUAL_SCREEN_ENABLED, true).apply();
     }
@@ -974,6 +1030,49 @@ public final class MainActivity extends ComponentActivity {
 
     @JavascriptInterface public boolean isAndroidApp() { return true; }
 
+    @JavascriptInterface public void importVaultJsonAsync(String requestId) {
+      pendingVaultJsonImportRequestId = requestId == null ? "" : requestId;
+      runOnUiThread(() -> {
+        try {
+          vaultJsonImportPicker.launch(new String[] {"application/json", "text/*", "*/*"});
+        } catch (Exception error) {
+          String id = pendingVaultJsonImportRequestId;
+          pendingVaultJsonImportRequestId = "";
+          notifyUpdatePage("window.thorVaultNativeVaultImportResult", id,
+              updateResult(false, error.getMessage() == null ? "Could not open Android's file picker." : error.getMessage()));
+        }
+      });
+    }
+
+    @JavascriptInterface public void exportVaultJsonAsync(String requestId, String filename, String json) {
+      if (json == null || json.isEmpty()) {
+        notifyUpdatePage("window.thorVaultNativeVaultExportResult", requestId,
+            updateResult(false, "There is no ThorVault data to export."));
+        return;
+      }
+      if (json.getBytes(StandardCharsets.UTF_8).length > 16L * 1024L * 1024L) {
+        notifyUpdatePage("window.thorVaultNativeVaultExportResult", requestId,
+            updateResult(false, "The JSON backup is larger than the 16 MB export limit."));
+        return;
+      }
+      pendingVaultJsonExportRequestId = requestId == null ? "" : requestId;
+      pendingVaultJsonExportContent = json;
+      String safeName = filename == null || filename.trim().isEmpty() ? "thorvault-backup.json" : filename;
+      if (!safeName.toLowerCase(Locale.ROOT).endsWith(".json")) safeName += ".json";
+      final String outputName = safeName;
+      runOnUiThread(() -> {
+        try {
+          vaultJsonExportPicker.launch(outputName);
+        } catch (Exception error) {
+          String id = pendingVaultJsonExportRequestId;
+          pendingVaultJsonExportRequestId = "";
+          pendingVaultJsonExportContent = "";
+          notifyUpdatePage("window.thorVaultNativeVaultExportResult", id,
+              updateResult(false, error.getMessage() == null ? "Could not open Android's save picker." : error.getMessage()));
+        }
+      });
+    }
+
     @JavascriptInterface public String getInstalledAppInfo() {
       try {
         PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
@@ -1673,7 +1772,20 @@ public final class MainActivity extends ComponentActivity {
       PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
       if (Build.VERSION.SDK_INT >= 28) return (int) info.getLongVersionCode();
       return info.versionCode;
-    } catch (Exception ignored) { return 1230; }
+    } catch (Exception ignored) { return 1231; }
+  }
+
+  private byte[] readLimited(InputStream input, long maximumBytes) throws IOException {
+    ByteArrayOutputStream output = new ByteArrayOutputStream();
+    byte[] buffer = new byte[8192];
+    long total = 0;
+    int count;
+    while ((count = input.read(buffer)) != -1) {
+      total += count;
+      if (total > maximumBytes) throw new IOException("The JSON backup is larger than the 16 MB import limit.");
+      output.write(buffer, 0, count);
+    }
+    return output.toByteArray();
   }
 
   private JSONObject updateResult(boolean ok, String message) {

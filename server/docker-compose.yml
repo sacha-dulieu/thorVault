@@ -2,13 +2,13 @@ name: thorvault
 services:
   thorvault:
     build:
-      context: .
+      context: ..
       dockerfile: server/Dockerfile
-    image: thorvault:0.12.15
+    image: thorvault:0.12.31-alpha
     container_name: thorvault
     restart: unless-stopped
     environment:
-      THORVAULT_TOKEN: ${THORVAULT_TOKEN}
+      THORVAULT_TOKEN: ${THORVAULT_TOKEN:?Set THORVAULT_TOKEN in the .env file}
       THORVAULT_DATA: /data/thorvault
       THORVAULT_ROMS: /data/roms
       THORVAULT_SAVES: /data/saves

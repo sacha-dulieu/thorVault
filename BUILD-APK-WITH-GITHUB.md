@@ -8,13 +8,13 @@ Before the first signed APK release, follow [RELEASE-AND-UPDATES.md](RELEASE-AND
 
 ## Development APKs
 
-Pushes to `main` trigger `Build ThorVault development APK`. It creates the `ThorVault-v0.12.30-alpha-DEBUG-APK` workflow artifact. These debug APKs are for testing only. They use the separate package ID `uk.snetwork.thorvault.debug` and are signed with a temporary runner debug key. Keep the signed `uk.snetwork.thorvault` app as your everyday installation; do not use the debug artifact as its update.
+Pushes to `main` trigger `Build ThorVault development APK`. It creates the `ThorVault-v0.12.31-alpha-DEBUG-APK` workflow artifact. These debug APKs are for testing only. They use the separate package ID `uk.snetwork.thorvault.debug` and are signed with a temporary runner debug key. Keep the signed `uk.snetwork.thorvault` app as your everyday installation; do not use the debug artifact as its update.
 
 ## Signed app releases
 
 1. Increase `versionCode` and update `versionName` in `android/app/build.gradle.kts`.
 2. Push the changes to `main`.
-3. In GitHub, open **Releases → Draft a new release**, create a new `v*` tag (for example `v0.12.30-alpha`) targeting `main`, and publish it.
+3. In GitHub, open **Releases → Draft a new release**, create a new `v*` tag (for example `v0.12.31-alpha`) targeting `main`, and publish it.
 4. The `Publish signed ThorVault APK` workflow builds the local WebAssembly engine, signs the APK with the permanent key stored in Actions Secrets, verifies the APK signature, and attaches `ThorVault.apk` plus `thorvault-update.json` to the release.
 5. On the AYN Thor, open **Settings → ThorVault updates → Check for app updates**. The app downloads and verifies the APK, then hands installation to Android. Confirm the installation in Android's package installer.
 

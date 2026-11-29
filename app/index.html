@@ -28,6 +28,15 @@
     .hero,.panel{border:1px solid var(--line);background:linear-gradient(145deg,#17203a,#0f1629);border-radius:22px;box-shadow:0 18px 45px #0005}.hero{display:flex;justify-content:space-between;align-items:center;gap:1.2rem;padding:clamp(1.1rem,4vw,2rem)}.hero p:not(.eyebrow){color:var(--muted);max-width:60ch;margin-bottom:0}
     .toolbar{display:flex;gap:.7rem;align-items:end;flex-wrap:wrap;margin:1rem 0}.toolbar label{min-width:160px}.grow{flex:1 1 230px}
     label{display:grid;gap:.35rem;color:var(--muted);font-size:.9rem}input,select,textarea{width:100%}
+    input[type="radio"]{appearance:none;-webkit-appearance:none;width:22px;height:22px;min-width:22px;min-height:22px;flex:0 0 22px;margin:0;padding:0;border:2px solid #7785a5;border-radius:50%;background:transparent;display:inline-grid;place-content:center;cursor:pointer}
+    input[type="radio"]::before{content:"";width:10px;height:10px;border-radius:50%;background:var(--mint);transform:scale(0);transition:transform .12s ease}
+    input[type="radio"]:checked{border-color:var(--mint);background:#48dfb11a}
+    input[type="radio"]:checked::before{transform:scale(1)}
+    input[type="checkbox"]{appearance:none;-webkit-appearance:none;width:22px;height:22px;min-width:22px;min-height:22px;flex:0 0 22px;margin:0;padding:0;border:2px solid #7785a5;border-radius:6px;background:transparent;display:inline-grid;place-content:center;cursor:pointer}
+    input[type="checkbox"]::before{content:"✓";font-size:15px;font-weight:950;line-height:1;color:#061712;transform:scale(0);transition:transform .12s ease}
+    input[type="checkbox"]:checked{border-color:var(--mint);background:var(--mint)}
+    input[type="checkbox"]:checked::before{transform:scale(1)}
+    input[type="radio"]:focus-visible,input[type="checkbox"]:focus-visible{outline:3px solid #48dfb177;outline-offset:3px}
     .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:.8rem;align-items:stretch}.card{position:relative;min-height:155px;padding:1rem;border:1px solid var(--line);border-radius:18px;background:var(--panel)}.card h3{margin-bottom:.3rem}.meta{color:var(--muted);font-size:.86rem;line-height:1.5}.star{position:absolute;right:.8rem;top:.8rem;color:#ffe274}.actions{display:flex;gap:.4rem;flex-wrap:wrap;margin-top:.8rem}.actions button{min-height:36px;padding:.35rem .6rem;font-size:.82rem}
     .vault-card{display:flex;flex-direction:column;min-width:0;min-height:245px;overflow:hidden}
     .vault-card-content{flex:1;min-width:0;overflow-wrap:anywhere}
@@ -37,7 +46,7 @@
     .vault-card-actions .wide-action{grid-column:1/-1}
     .vault-card-actions .delete-action{background:#251521;border-color:#ff708866}
     .columns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem}.panel{padding:1.2rem}.stack{display:grid;gap:.8rem}.profile,.file-row{padding:.8rem 0;border-top:1px solid var(--line)}.empty{text-align:center;color:var(--muted);padding:2rem}.hidden{display:none!important}
-    dialog{width:min(540px,calc(100% - 1.5rem));border:1px solid var(--line);border-radius:20px;background:var(--panel);color:var(--text)}dialog::backdrop{background:#02040ccc;backdrop-filter:blur(5px)}.dialog-head{display:flex;justify-content:space-between;align-items:center}.dialog-head h2{margin-bottom:0}.checkbox{display:flex;align-items:center;gap:.6rem}.checkbox input{width:20px;min-height:20px}
+    dialog{width:min(540px,calc(100% - 1.5rem));border:1px solid var(--line);border-radius:20px;background:var(--panel);color:var(--text)}dialog::backdrop{background:#02040ccc;backdrop-filter:blur(5px)}.dialog-head{display:flex;justify-content:space-between;align-items:center}.dialog-head h2{margin-bottom:0}.checkbox{display:flex;align-items:center;gap:.6rem}.checkbox input{width:22px;height:22px;min-height:22px}
     #toast{position:fixed;left:50%;bottom:1.2rem;transform:translate(-50%,140%);opacity:0;transition:.25s;background:#f7f8ff;color:#11182c;padding:.75rem 1rem;border-radius:999px;z-index:20}.show-toast{transform:translate(-50%,0)!important;opacity:1!important}
     .warning{border-left:3px solid var(--danger);padding-left:.8rem;color:#ffc8d1}
 
@@ -455,8 +464,8 @@
 </head>
 <body>
 <header>
-  <div><p class="eyebrow">LOCAL-FIRST POKÉMON BANK · v0.12.30-alpha</p><h1>ThorVault</h1></div>
-  <div class="status"><span id="androidBuildBadge" class="pill android-build-badge hidden">Android 0.12.30</span><span id="versionCompatibility" class="pill version-pill muted-pill">App 0.12.30 · Server ?</span><span id="network" class="pill">Checking</span><span id="syncState" class="pill muted-pill">Local only</span></div>
+  <div><p class="eyebrow">LOCAL-FIRST POKÉMON BANK · v0.12.31-alpha</p><h1>ThorVault</h1></div>
+  <div class="status"><span id="androidBuildBadge" class="pill android-build-badge hidden">Android 0.12.31</span><span id="versionCompatibility" class="pill version-pill muted-pill">App 0.12.31 · Server ?</span><span id="network" class="pill">Checking</span><span id="syncState" class="pill muted-pill">Local only</span></div>
 </header>
 
 <nav>
@@ -797,7 +806,8 @@
       <article class="panel">
         <p class="eyebrow">LOCAL SAFETY COPY</p><h2>JSON backup</h2>
         <button id="export" class="primary">Export local vault</button>
-        <label style="margin-top:.8rem">Import JSON<input id="import" type="file" accept="application/json"></label>
+        <button id="androidImportVaultJson" class="primary hidden" type="button">Import JSON backup</button>
+        <label id="browserImportJsonLabel" style="margin-top:.8rem">Import JSON<input id="import" type="file" accept="application/json"></label>
       </article>
       <article class="panel">
         <p class="eyebrow">VERSIONED SERVER COPY</p><h2>Server backup</h2>
@@ -884,7 +894,7 @@
       </section>
       <form id="settingsForm" class="stack">
         <label>Device name<input name="deviceName" required></label>
-        <label>Server URL<input name="serverUrl" placeholder="http://192.168.1.24:8765"></label>
+        <label>Server URL<input name="serverUrl" placeholder="http://192.168.1.24:8770"></label>
         <label>Access token<input name="token" type="password" autocomplete="off"></label>
         <label class="checkbox"><input name="autoBackup" type="checkbox">Automatically sync Vault after local changes (debounced)</label>
         <button class="primary">Save settings</button>
@@ -1069,7 +1079,7 @@
 
   var STATE_KEY = "thorvault-state-v011";
   var SETTINGS_KEY = "thorvault-settings-v011";
-  var CLIENT_VERSION = (navigator.userAgent.match(/ThorVaultAndroid\/(\d+\.\d+\.\d+)/) || [])[1] || "0.12.30";
+  var CLIENT_VERSION = (navigator.userAgent.match(/ThorVaultAndroid\/(\d+\.\d+\.\d+)/) || [])[1] || "0.12.31";
   var CLIENT_API_VERSION = 1;
   var BROWSER_FETCH = window.fetch.bind(window);
   var SYNC_META_KEY = "thorvault-sync-meta-v1";
@@ -3107,6 +3117,18 @@ async function rollbackMoveTransaction(transactionId) {
       $("#managerWorkspace").classList.toggle("transfer-busy", value);
     }
 
+    function restoreManagerSlotFocus(side, box, slot) {
+      var selector = '[data-manager-side="' + String(side) + '"][data-manager-box="' +
+        String(box) + '"][data-manager-slot="' + Number(slot) + '"]';
+      var restore = function () {
+        var target = document.querySelector(selector);
+        if (!target) return;
+        try { target.focus({preventScroll:true}); } catch (_error) { target.focus(); }
+      };
+      restore();
+      window.setTimeout(restore, 0);
+    }
+
     function wireManagerSlots() {
       $$("[data-manager-side]").forEach(function (slotButton) {
         slotButton.onclick = function () {
@@ -3151,10 +3173,12 @@ async function rollbackMoveTransaction(transactionId) {
         managerSelection = side === "game" ? {side:"game", record:record} : {side:"vault", entryId:record.id};
         lastCompatibility = null;
         renderBoxManager();
+        restoreManagerSlotFocus(side, boxRaw, slot);
         if (side === "vault" && record && !hasCompletePokemonMetadata(record)) {
           try {
             await hydrateVaultEntry(record);
             renderBoxManager();
+            restoreManagerSlotFocus(side, boxRaw, slot);
             toast(record.species + " metadata repaired from its " + payloadFormatLabel(record) + " payload.");
           } catch (error) {
             window.alert(error.message);
@@ -5009,14 +5033,91 @@ function showSyncConflict(latest){pendingSyncConflict=latest;var x=summarizeVaul
       return settings.serverUrl.replace(/\/+$/, "") + path;
     }
     function headers() { return {"Content-Type":"application/json", "X-ThorVault-Token":settings.token}; }
+    var pendingAndroidVaultExportRequestId = "";
+    var pendingAndroidVaultImportRequestId = "";
+
     function exportVault() {
-      var blob = new Blob([JSON.stringify(state, null, 2)], {type:"application/json"});
+      var filename = "thorvault-" + new Date().toISOString().replace(/[:.]/g, "-") + ".json";
+      var json = JSON.stringify(state, null, 2);
+      if (isAndroidShell) {
+        if (window.ThorVaultNative &&
+            typeof window.ThorVaultNative.exportVaultJsonAsync === "function") {
+          pendingAndroidVaultExportRequestId = uuid();
+          window.ThorVaultNative.exportVaultJsonAsync(
+            pendingAndroidVaultExportRequestId, filename, json
+          );
+        } else {
+          window.alert("Android JSON export requires the updated ThorVault APK. Install the v0.12.31-alpha build first.");
+        }
+        return;
+      }
+      var blob = new Blob([json], {type:"application/json"});
       var url = URL.createObjectURL(blob);
       var anchor = document.createElement("a");
       anchor.href = url;
-      anchor.download = "thorvault-" + new Date().toISOString().replace(/[:.]/g, "-") + ".json";
+      anchor.download = filename;
       anchor.click();
-      URL.revokeObjectURL(url);
+      window.setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+    }
+
+    function applyImportedVaultJson(jsonText) {
+      var imported = JSON.parse(String(jsonText || ""));
+      if (!imported || !Array.isArray(imported.banks) || !Array.isArray(imported.entries))
+        throw new Error("Invalid ThorVault JSON backup.");
+      imported.archive = Array.isArray(imported.archive) ? imported.archive : [];
+      imported.profiles = Array.isArray(imported.profiles) ? imported.profiles : [];
+      imported.pendingBackup = true;
+      if (isAndroidShell && window.ThorVaultNative &&
+          typeof window.ThorVaultNative.storeRecoveryVault === "function") {
+        try {
+          window.ThorVaultNative.storeRecoveryVault(
+            JSON.stringify(state), "Before importing a JSON Vault backup"
+          );
+        } catch (recoveryError) {
+          console.warn("Could not store the pre-import Android recovery copy.", recoveryError);
+        }
+      }
+      state = imported;
+      normalizeVaultSlots();
+      save(false);
+      renderBoxManager();
+      toast("Vault imported. Sync it to the server when ready.");
+    }
+
+    window.thorVaultNativeVaultExportResult = function (requestId, rawResult) {
+      if (String(requestId) !== pendingAndroidVaultExportRequestId) return;
+      pendingAndroidVaultExportRequestId = "";
+      try {
+        var result = JSON.parse(rawResult || "{}");
+        if (!result.ok) {
+          if (!result.cancelled) window.alert(result.error || "Could not save the JSON backup.");
+          return;
+        }
+        toast("JSON backup saved using Android's file picker.");
+      } catch (error) { window.alert(error.message || String(error)); }
+    };
+
+    window.thorVaultNativeVaultImportResult = function (requestId, rawResult) {
+      if (String(requestId) !== pendingAndroidVaultImportRequestId) return;
+      pendingAndroidVaultImportRequestId = "";
+      try {
+        var result = JSON.parse(rawResult || "{}");
+        if (!result.ok) {
+          if (!result.cancelled) window.alert(result.error || "Could not read the JSON backup.");
+          return;
+        }
+        applyImportedVaultJson(result.json);
+      } catch (error) { window.alert(error.message || String(error)); }
+    };
+
+    function importVaultJsonFromAndroid() {
+      if (!window.ThorVaultNative ||
+          typeof window.ThorVaultNative.importVaultJsonAsync !== "function") {
+        window.alert("This Android build does not include the native JSON file picker. Install the updated APK first.");
+        return;
+      }
+      pendingAndroidVaultImportRequestId = uuid();
+      window.ThorVaultNative.importVaultJsonAsync(pendingAndroidVaultImportRequestId);
     }
     async function backup(options) {
       options = options || {};
@@ -5171,12 +5272,11 @@ function showSyncConflict(latest){pendingSyncConflict=latest;var x=summarizeVaul
       var profile = formToObject(event.target); profile.id = uuid(); state.profiles.push(profile); event.target.reset(); save(); toast("Game profile added.");
     };
     $("#export").onclick = exportVault;
+    $("#androidImportVaultJson").onclick = importVaultJsonFromAndroid;
     $("#import").onchange = async function (event) {
       try {
         if (!event.target.files || !event.target.files[0]) return;
-        var imported = JSON.parse(await readFileText(event.target.files[0]));
-        if (!Array.isArray(imported.banks) || !Array.isArray(imported.entries)) throw new Error("Invalid ThorVault backup.");
-        state = imported; state.pendingBackup = true; save(false); toast("Vault imported.");
+        applyImportedVaultJson(await readFileText(event.target.files[0]));
       } catch (error) { window.alert(error.message); }
       event.target.value = "";
     };
@@ -5849,7 +5949,19 @@ function showSyncConflict(latest){pendingSyncConflict=latest;var x=summarizeVaul
         var healthResponse = await fetchWithTimeout(base + "/api/health", {cache:"no-store"}, 10000);
         var health = await responseJsonOrError(healthResponse, "Health check failed.");
         renderVersionCompatibility(health, null);
-      try { await registerThisClient(); } catch (registrationError) { console.warn("Client registration failed", registrationError); }
+        if (!settings.token) {
+          var missingToken = new Error("The server is reachable, but no access token is saved. Enter the same THORVAULT_TOKEN configured in the Docker server's .env file, then Save settings.");
+          missingToken.status = 401;
+          throw missingToken;
+        }
+        try {
+          await registerThisClient();
+        } catch (registrationError) {
+          if (registrationError.status === 401) {
+            throw new Error("The server is reachable, but rejected the access token. The Access token in ThorVault Settings must exactly match THORVAULT_TOKEN loaded by Docker Compose. Check for extra spaces and restart the container after changing .env.");
+          }
+          throw registrationError;
+        }
 
         var engineResponse = await fetchWithTimeout(base + "/api/engine/status", {cache:"no-store"}, 10000);
         var engine = await responseJsonOrError(engineResponse, "Engine check failed.");
@@ -5995,7 +6107,7 @@ function showSyncConflict(latest){pendingSyncConflict=latest;var x=summarizeVaul
       scheduleServerReconnect(SERVER_RETRY_OFFLINE_MS);
     });
     if (!isAndroidShell && "serviceWorker" in navigator)
-      navigator.serviceWorker.register("service-worker.js?v=01230").catch(function (error) { console.error(error); });
+      navigator.serviceWorker.register("service-worker.js?v=01231").catch(function (error) { console.error(error); });
 
     render();
     normalizeVaultSlots();
